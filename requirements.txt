@@ -1,0 +1,26 @@
+fastapi==0.115.12
+uvicorn==0.34.3
+python-dotenv==1.1.0
+litellm==1.72.4
+tavily-python==0.5.0
+PyMuPDF==1.25.5
+beautifulsoup4==4.13.4
+python-multipart==0.0.20
+pydantic==2.11.3
+
+# Database
+sqlalchemy==2.0.41
+psycopg2-binary==2.9.10
+alembic==1.15.2
+
+# Authentication
+python-jose[cryptography]==3.4.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.3.0
+
+# Security
+cryptography==44.0.3
+
+# Production
+gunicorn==23.0.0
+httptools==0.6.4

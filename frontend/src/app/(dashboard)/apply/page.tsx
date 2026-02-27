@@ -464,6 +464,25 @@ export default function ApplyPage() {
                     >
                       {copied ? "Copied!" : "Copy"}
                     </GradientButton>
+                    <GradientButton
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        if (!results?.saved_files) return;
+                        const fileMap: Record<string, string> = {
+                          resume: results.saved_files.tailored_resume,
+                          ats: results.saved_files.ats_report,
+                          cover: results.saved_files.cover_letter,
+                          email: results.saved_files.cold_email,
+                          linkedin: results.saved_files.linkedin,
+                        };
+                        const fp = fileMap[activeTab];
+                        if (fp) enginesApi.downloadPdf(fp);
+                      }}
+                      icon={<Download className="w-3.5 h-3.5" />}
+                    >
+                      PDF
+                    </GradientButton>
                   </div>
                 }
               />

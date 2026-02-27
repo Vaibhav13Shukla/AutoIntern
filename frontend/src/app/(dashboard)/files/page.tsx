@@ -7,6 +7,7 @@ import {
   FileText,
   Copy,
   Check,
+  Download,
   RefreshCw,
   AlertCircle,
   File,
@@ -243,6 +244,16 @@ export default function FilesPage() {
                     }
                   >
                     {copied ? "Copied!" : "Copy"}
+                  </GradientButton>
+                  <GradientButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      if (selectedFile) enginesApi.downloadPdf(selectedFile);
+                    }}
+                    icon={<Download className="w-3.5 h-3.5" />}
+                  >
+                    PDF
                   </GradientButton>
                 </div>
 

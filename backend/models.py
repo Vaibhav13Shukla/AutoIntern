@@ -10,7 +10,7 @@ import datetime
 from typing import Optional
 
 from sqlalchemy import (
-    Column, String, Integer, Text, Boolean, DateTime, Float, ForeignKey, JSON
+    Column, String, Integer, Text, Boolean, DateTime, Float, ForeignKey, JSON, func
 )
 from sqlalchemy.orm import relationship
 from database import Base
@@ -154,6 +154,26 @@ class PrepSession(Base):
 
     # Relationships
     user = relationship("User", back_populates="prep_sessions")
+
+
+class ApplicationTracker(Base):
+    __tablename__ = "application_tracker"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    company = Column(String(255), nullable=False)
+    role = Column(String(255), nullable=False)
+    job_url = Column(Text, nullable=True)
+    status = Column(String(50), default="tailored", nullable=False)  # tailored, applied, interviewing, offered, rejected
+    ats_before = Column(Integer, nullable=True)
+    ats_after = Column(Integer, nullable=True)
+    ats_improvement = Column(Integer, nullable=True)
+    notes = Column(Text, nullable=True)
+    applied_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=func.now())
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+    user = relationship("User", backref="tracked_applications")
 
 
 # Add prep_sessions relationship to User

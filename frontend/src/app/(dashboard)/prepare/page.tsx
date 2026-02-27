@@ -11,6 +11,7 @@ import {
   FileText,
   Copy,
   Check,
+  Download,
   AlertCircle,
   BookOpen,
   MessageSquare,
@@ -471,6 +472,18 @@ export default function PreparePage() {
                         }
                       >
                         {copied ? "Copied!" : "Copy"}
+                      </GradientButton>
+                      <GradientButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          if (!activeDoc || !results?.saved_files) return;
+                          const fp = results.saved_files[activeDoc];
+                          if (fp) enginesApi.downloadPdf(fp);
+                        }}
+                        icon={<Download className="w-3.5 h-3.5" />}
+                      >
+                        PDF
                       </GradientButton>
                     </div>
 

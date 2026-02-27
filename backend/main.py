@@ -41,7 +41,7 @@ from typing import Optional
 
 from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -50,7 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config import WORKSPACE_DIR, ALLOWED_ORIGINS, ENV, validate_config
 from database import get_db, Base, engine
-from models import User, UserAPIKey, Resume, Application, ScoutSession, PrepSession
+from models import User, UserAPIKey, Resume, Application, ScoutSession, PrepSession, ApplicationTracker
 from auth.router import router as auth_router
 from auth.dependencies import (
     get_current_user,
@@ -66,6 +66,7 @@ from engines.application import run_application_engine
 from engines.preparation import run_preparation_engine
 from core.resume_parser import load_parsed_resume
 from utils.file_io import list_workspace_files, read_markdown, read_json
+from utils.pdf_export import markdown_to_pdf
 
 
 # ─────────────────────────────────────
@@ -408,6 +409,8 @@ async def engine_apply(
     """Engine 2: Tailor resume and generate application package."""
     user_workspace = get_user_workspace_dir(user)
     resume_path = os.path.join(user_workspace, "my_resume.pdf")
+    company = request.company
+    role_title = request.role_title
 
     if not os.path.exists(resume_path):
         raise HTTPException(status_code=400, detail="Upload a resume first.")
@@ -416,16 +419,16 @@ async def engine_apply(
         result = run_application_engine(
             resume_path=resume_path,
             job_description=request.job_description,
-            company=request.company,
-            role_title=request.role_title,
+            company=company,
+            role_title=role_title,
             output_dir=user_workspace,
         )
 
         # Save application record to database
         application = Application(
             user_id=user.id,
-            company=request.company,
-            role_title=request.role_title,
+            company=company,
+            role_title=role_title,
             job_description=request.job_description,
             ats_score_before=result.get("before_ats", {}).get("total_score", 0),
             ats_score_after=result.get("after_ats", {}).get("total_score", 0),
@@ -443,7 +446,7 @@ async def engine_apply(
         db.add(application)
         db.commit()
 
-        return {
+        response = {
             "status": "success",
             "engine": "application",
             "company": result.get("company", ""),
@@ -453,6 +456,25 @@ async def engine_apply(
             "improvement": result.get("improvement", 0),
             "saved_files": result.get("saved_files", {}),
         }
+
+        # Auto-track application
+        try:
+            from models import ApplicationTracker
+            tracker_entry = ApplicationTracker(
+                user_id=user.id,
+                company=result.get("company", company),
+                role=result.get("role", role_title),
+                status="tailored",
+                ats_before=result.get("before_ats", {}).get("total_score"),
+                ats_after=result.get("after_ats", {}).get("total_score"),
+                ats_improvement=result.get("improvement"),
+            )
+            db.add(tracker_entry)
+            db.commit()
+        except Exception as e:
+            print("[Tracker] Auto-track failed: {}".format(str(e)))
+
+        return response
 
     except Exception as e:
         print("[API] Engine 2 error for user {}: {}".format(user.id[:8], str(e)))
@@ -523,6 +545,118 @@ async def engine_prepare(
         )
 
 
+# ═══════════════════════════════════════
+# APPLICATION TRACKER
+# ═══════════════════════════════════════
+
+@app.get("/tracker")
+async def get_tracked_applications(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Get all tracked applications for user."""
+    from models import ApplicationTracker
+    apps = db.query(ApplicationTracker).filter(
+        ApplicationTracker.user_id == user.id
+    ).order_by(ApplicationTracker.created_at.desc()).all()
+
+    return {
+        "total": len(apps),
+        "applications": [
+            {
+                "id": app.id,
+                "company": app.company,
+                "role": app.role,
+                "job_url": app.job_url,
+                "status": app.status,
+                "ats_before": app.ats_before,
+                "ats_after": app.ats_after,
+                "ats_improvement": app.ats_improvement,
+                "notes": app.notes,
+                "applied_at": app.applied_at.isoformat() if app.applied_at else None,
+                "created_at": app.created_at.isoformat() if app.created_at else None,
+                "updated_at": app.updated_at.isoformat() if app.updated_at else None,
+            }
+            for app in apps
+        ],
+    }
+
+
+@app.put("/tracker/{app_id}")
+async def update_tracked_application(
+    app_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    body: dict = None,
+):
+    """Update a tracked application (status, notes, etc.)."""
+    from models import ApplicationTracker
+    from datetime import datetime
+
+    app = db.query(ApplicationTracker).filter(
+        ApplicationTracker.id == app_id,
+        ApplicationTracker.user_id == user.id,
+    ).first()
+
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    if body is None:
+        body = {}
+
+    if "status" in body:
+        valid_statuses = ["tailored", "applied", "interviewing", "offered", "rejected"]
+        if body["status"] not in valid_statuses:
+            raise HTTPException(status_code=400, detail="Invalid status. Must be one of: {}".format(", ".join(valid_statuses)))
+        app.status = body["status"]
+        if body["status"] == "applied" and not app.applied_at:
+            app.applied_at = datetime.utcnow()
+
+    if "notes" in body:
+        app.notes = body["notes"]
+
+    if "job_url" in body:
+        app.job_url = body["job_url"]
+
+    db.commit()
+    db.refresh(app)
+
+    return {
+        "message": "Application updated",
+        "application": {
+            "id": app.id,
+            "company": app.company,
+            "role": app.role,
+            "status": app.status,
+            "notes": app.notes,
+            "job_url": app.job_url,
+        },
+    }
+
+
+@app.delete("/tracker/{app_id}")
+async def delete_tracked_application(
+    app_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a tracked application."""
+    from models import ApplicationTracker
+
+    app = db.query(ApplicationTracker).filter(
+        ApplicationTracker.id == app_id,
+        ApplicationTracker.user_id == user.id,
+    ).first()
+
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    db.delete(app)
+    db.commit()
+
+    return {"message": "Application deleted"}
+
+
 # ─────────────────────────────────────
 # WORKSPACE FILE ACCESS
 # ─────────────────────────────────────
@@ -575,6 +709,44 @@ async def get_workspace_file(
             return {"filepath": filepath, "type": "text", "content": content}
     except Exception as e:
         raise HTTPException(status_code=500, detail="Failed to read file: {}".format(str(e)))
+
+
+@app.get("/workspace/{filepath:path}/pdf")
+async def get_workspace_file_as_pdf(
+    filepath: str,
+    user: User = Depends(get_current_user),
+):
+    """Download a workspace file as PDF."""
+    user_workspace = get_user_workspace_dir(user)
+    full_path = os.path.join(user_workspace, filepath)
+
+    # Security check
+    real_path = os.path.realpath(full_path)
+    real_workspace = os.path.realpath(user_workspace)
+    if not real_path.startswith(real_workspace):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if not os.path.exists(full_path):
+        raise HTTPException(status_code=404, detail="File not found")
+
+    try:
+        with open(full_path, "r") as f:
+            content = f.read()
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to read file")
+
+    filename = os.path.basename(filepath).replace(".md", ".pdf").replace(".json", ".pdf")
+    title = filename.replace(".pdf", "").replace("_", " ").title()
+
+    pdf_bytes = markdown_to_pdf(content, title=title)
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": "attachment; filename={}".format(filename),
+        },
+    )
 
 
 @app.get("/resume/parsed")

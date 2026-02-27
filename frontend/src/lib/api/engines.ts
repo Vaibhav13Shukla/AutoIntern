@@ -155,6 +155,26 @@ function toRelativePath(filepath: string): string {
 
 // ═══ API Functions ═══
 
+export interface TrackedApplication {
+  id: string;
+  company: string;
+  role: string;
+  job_url: string | null;
+  status: "tailored" | "applied" | "interviewing" | "offered" | "rejected";
+  ats_before: number | null;
+  ats_after: number | null;
+  ats_improvement: number | null;
+  notes: string | null;
+  applied_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface TrackerResponse {
+  total: number;
+  applications: TrackedApplication[];
+}
+
 export const enginesApi = {
   // Dashboard
   getDashboard: async (): Promise<DashboardStats> => {
@@ -255,5 +275,36 @@ export const enginesApi = {
   deleteApiKey: async (provider: string): Promise<{ message: string }> => {
     const response = await apiClient.delete(`/settings/api-keys/${provider}`);
     return response.data;
+  },
+
+  getTracker: async (): Promise<TrackerResponse> => {
+    const response = await apiClient.get<TrackerResponse>("/tracker");
+    return response.data;
+  },
+
+  updateTrackerApp: async (appId: string, data: { status?: string; notes?: string; job_url?: string }): Promise<{ message: string }> => {
+    const response = await apiClient.put(`/tracker/${appId}`, data);
+    return response.data;
+  },
+
+  deleteTrackerApp: async (appId: string): Promise<{ message: string }> => {
+    const response = await apiClient.delete(`/tracker/${appId}`);
+    return response.data;
+  },
+
+  downloadPdf: async (filepath: string, downloadFilename?: string): Promise<void> => {
+    const relativePath = toRelativePath(filepath);
+    const response = await apiClient.get(`/workspace/${relativePath}/pdf`, {
+      responseType: "blob",
+    });
+    const blob = new Blob([response.data], { type: "application/pdf" });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = downloadFilename || relativePath.split("/").pop()?.replace(".md", ".pdf") || "document.pdf";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
   },
 };
